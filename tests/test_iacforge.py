@@ -8,7 +8,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "evaluation"))
 
 import eval_verigraph
-import provider_contract
 import prompt_templates_verigraph
 
 
@@ -32,57 +31,6 @@ def schema_result():
     return result
 
 
-class ProviderContractTests(unittest.TestCase):
-    def test_resource_contract_contains_reference_binding(self):
-        graph = {
-            "resources": [
-                {"id": "main", "type": "aws_vpc", "kind": "resource"},
-                {"id": "public", "type": "aws_subnet", "kind": "resource"},
-            ],
-            "bindings": [
-                {
-                    "source": {"resource": "public", "path": "vpc_id"},
-                    "target": {"resource": "main", "path": "id"},
-                    "kind": "attribute_reference",
-                }
-            ],
-            "constraints": [],
-            "explicit_dependencies": [],
-            "requirements": [],
-        }
-        schema = {
-            "resources": [
-                {
-                    "instance_id": "main",
-                    "type": "aws_vpc",
-                    "kind": "resource",
-                    "required_args": ["cidr_block"],
-                    "relevant_optional_args": [],
-                    "all_computed_attrs": ["id"],
-                },
-                {
-                    "instance_id": "public",
-                    "type": "aws_subnet",
-                    "kind": "resource",
-                    "required_args": ["vpc_id", "cidr_block"],
-                    "relevant_optional_args": [],
-                    "all_computed_attrs": ["id"],
-                },
-            ],
-            "negative_constraints": [],
-        }
-        with mock.patch.object(
-            provider_contract.provider_schema, "is_assignable", return_value=True
-        ):
-            contract = provider_contract.build_provider_contract(
-                "Create a public subnet.", graph, schema, {}
-            )
-        subnet = next(
-            item for item in contract["resource_contracts"] if item["type"] == "aws_subnet"
-        )
-        self.assertIn("vpc_id", subnet["required_attributes"])
-
-
 class GenerationRoutingTests(unittest.TestCase):
     def setUp(self):
         self.evidence = {"candidate_resources": [{"type": "aws_vpc"}]}
@@ -91,16 +39,23 @@ class GenerationRoutingTests(unittest.TestCase):
             '"dependencies":[],"notes":[]}'
         )
 
-    def test_full_kg_uses_contract_at_compiler(self):
-        contract = {
-            "resource_contracts": [{"type": "aws_vpc"}],
-            "dependency_contracts": [],
+    def test_full_kg_uses_separate_raw_evidence_views_without_contract(self):
+        full_evidence = {
+            "candidate_resources": [
+                {
+                    "type": "aws_vpc",
+                    "score": 10,
+                    "required_attrs": ["cidr_block"],
+                }
+            ],
+            "dependency_hints": [],
+            "provider_contract": {"resource_contracts": {"aws_vpc": {}}},
         }
         with (
             mock.patch.object(
                 eval_verigraph,
                 "_kg_evidence_for_prompt",
-                return_value=(self.evidence, {}),
+                return_value=(full_evidence, {}),
             ) as retrieve,
             mock.patch.object(
                 eval_verigraph.models, "generate_with_metadata", return_value=self.ir
@@ -111,24 +66,40 @@ class GenerationRoutingTests(unittest.TestCase):
                 return_value=schema_result(),
             ),
             mock.patch.object(
-                eval_verigraph.provider_contract_builder,
-                "build_provider_contract",
-                return_value=contract,
-            ),
-            mock.patch.object(
-                eval_verigraph.provider_contract_builder,
-                "render_provider_contract",
-                return_value="CONTRACT_BODY",
-            ),
+                eval_verigraph,
+                "_refine_full_kg_evidence_for_graph",
+                return_value={"candidate_resources": [{"type": "aws_vpc"}], "hcl_fact": "RAW_HCL_KG"},
+            ) as refine,
         ):
             prompt, notes = eval_verigraph.build_generation_prompt(
                 "full_kg", "Create a VPC."
             )
         retrieve.assert_called_once_with("Create a VPC.", "full")
+        refine.assert_called_once()
         self.assertEqual(notes["retrieval"]["stages"], ["ir", "hcl"])
-        self.assertEqual(notes["hcl_kg_input"], "typed_provider_contract")
+        self.assertEqual(notes["hcl_kg_input"], "raw_or_graph_refined_kg_evidence")
         self.assertEqual(len(notes["generation_inputs"]), 4)
-        self.assertIn("CONTRACT_BODY", prompt)
+        self.assertIn("RAW_HCL_KG", prompt)
+        self.assertNotIn("Typed Provider Contract", prompt)
+        self.assertFalse(notes["retrieval"]["provider_contract_enabled"])
+
+    def test_full_kg_planner_projection_omits_hcl_detail(self):
+        projected = eval_verigraph._full_kg_ir_evidence(
+            {
+                "candidate_resources": [
+                    {
+                        "type": "aws_vpc",
+                        "score": 10,
+                        "required_attrs": ["cidr_block"],
+                        "computed_only_attrs": ["arn"],
+                    }
+                ],
+                "provider_contract": {"hcl_only": True},
+            }
+        )
+        self.assertEqual(projected["candidate_resources"][0]["type"], "aws_vpc")
+        self.assertNotIn("required_attrs", projected["candidate_resources"][0])
+        self.assertNotIn("provider_contract", projected)
 
     def test_paper_kg_uses_raw_evidence_at_compiler(self):
         with (
@@ -145,17 +116,13 @@ class GenerationRoutingTests(unittest.TestCase):
                 "retrieve_schema_for_graph",
                 return_value=schema_result(),
             ),
-            mock.patch.object(
-                eval_verigraph.provider_contract_builder, "build_provider_contract"
-            ) as build_contract,
         ):
             prompt, notes = eval_verigraph.build_generation_prompt(
                 "paper_kg", "Create a VPC."
             )
         retrieve.assert_called_once_with("Create a VPC.", "paper")
-        build_contract.assert_not_called()
         self.assertEqual(notes["retrieval"]["stages"], ["ir", "hcl"])
-        self.assertEqual(notes["hcl_kg_input"], "raw_kg_evidence")
+        self.assertEqual(notes["hcl_kg_input"], "raw_or_graph_refined_kg_evidence")
         self.assertEqual(len(notes["generation_inputs"]), 4)
         self.assertIn("aws_vpc", prompt)
 
@@ -170,7 +137,7 @@ class GenerationRoutingTests(unittest.TestCase):
         compiler = prompt_templates_verigraph.resource_graph_ir_schema_kg_generation_prompt(
             "Create a VPC.", "IR", "SCHEMA", "KG"
         )
-        self.assertIn("Selected KG evidence pack", planner)
+        self.assertIn("Planner-stage KG evidence view", planner)
         for value in ("Create a VPC.", "IR", "SCHEMA", "KG"):
             self.assertIn(value, compiler)
 

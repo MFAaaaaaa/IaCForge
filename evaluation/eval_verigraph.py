@@ -30,7 +30,6 @@ import opa_evaluator
 import prompt_templates_verigraph as prompt_templates
 import result_metrics
 import schema_rag
-import provider_contract as provider_contract_builder
 
 
 DEFAULT_TERRAFORM_VERSION_CONSTRAINT = "~> 1.9.8"
@@ -343,6 +342,85 @@ def _canonical_sha256(value):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _full_kg_ir_evidence(kg_evidence):
+    """Project Full KG evidence to the compact view used by the Planner.
+
+    The Compiler receives the full evidence pack independently.  Keeping the
+    views separate prevents argument/schema detail from dominating resource
+    selection while preserving that detail for HCL generation.
+    """
+
+    payload = kg_evidence if isinstance(kg_evidence, dict) else {}
+    ir_plan = payload.get("ir_semantic_resource_plan")
+    if isinstance(ir_plan, dict):
+        compact_candidates = []
+        for item in ir_plan.get("resource_candidates", []) or []:
+            if not isinstance(item, dict):
+                continue
+            compact_candidates.append(
+                {
+                    "type": item.get("type", ""),
+                    "role": item.get("role", ""),
+                    "confidence": item.get("confidence", ""),
+                    "evidence_channels": item.get("evidence_channels", [])[:4],
+                    "matched_by": item.get("matched_by", [])[:4],
+                }
+            )
+        return {
+            "evidence_kind": payload.get("evidence_kind", ""),
+            "source_policy": payload.get("source_policy", ""),
+            "ir_semantic_resource_plan": {
+                "purpose": ir_plan.get("purpose", ""),
+                "resource_candidates": compact_candidates[:18],
+                "prompt_semantic_slots": ir_plan.get("prompt_semantic_slots", {}),
+                "dependency_intents": ir_plan.get("dependency_intents", [])[:18],
+                "stage_rules": ir_plan.get("stage_rules", []),
+            },
+            "required_resource_hints": payload.get("required_resource_hints", [])[:16],
+            "dependency_hints": payload.get("dependency_hints", [])[:18],
+        }
+
+    candidate_keys = {
+        "type",
+        "purpose",
+        "role",
+        "retrieval_role",
+        "score",
+        "confidence",
+        "matched_by",
+        "matched_rules",
+        "evidence_id",
+        "evidence_ids",
+    }
+    candidates = []
+    for item in payload.get("candidate_resources", []) or []:
+        if isinstance(item, dict):
+            candidates.append(
+                {key: item[key] for key in candidate_keys if key in item}
+            )
+    return {
+        "evidence_kind": payload.get("evidence_kind", ""),
+        "source_policy": payload.get("source_policy", ""),
+        "candidate_resources": candidates[:18],
+        "required_resource_hints": payload.get("required_resource_hints", [])[:16],
+        "dependency_hints": payload.get("dependency_hints", [])[:18],
+        "matched_patterns": payload.get("matched_patterns", [])[:12],
+    }
+
+
+def _refine_full_kg_evidence_for_graph(question_prompt, normalized_graph, evidence):
+    """Build the HCL-stage evidence view after Graph IR is available.
+
+    The bundled deterministic Full KG retriever currently returns the original
+    evidence pack for this stage.  This boundary is intentionally explicit so
+    GraphIR-conditioned retrievers can replace it without changing the Planner
+    or Compiler contracts.
+    """
+
+    del question_prompt, normalized_graph
+    return evidence
+
+
 def _kg_evidence_for_prompt(question_prompt, kg_kind):
     if kg_kind == "paper":
         paper_root = ROOT_DIR / "data" / "paper_kg" / "source"
@@ -388,9 +466,12 @@ def build_generation_prompt(mode, question_prompt):
     started = time.perf_counter()
     kg_evidence, kg_note = _kg_evidence_for_prompt(question_prompt, kg_kind)
     retrieval_ms = round((time.perf_counter() - started) * 1000)
+    planner_kg_evidence = (
+        _full_kg_ir_evidence(kg_evidence) if kg_kind == "full" else kg_evidence
+    )
     graph_prompt = prompt_templates.resource_graph_ir_kg_prompt(
         question_prompt,
-        json.dumps(kg_evidence, ensure_ascii=False, indent=2, sort_keys=True),
+        json.dumps(planner_kg_evidence, ensure_ascii=False, indent=2, sort_keys=True),
     )
 
     ir_output = models.generate_with_metadata(
@@ -404,41 +485,25 @@ def build_generation_prompt(mode, question_prompt):
     normalized_graph = validation.graph
 
     schema = schema_rag.retrieve_schema_for_graph(normalized_graph, question_prompt)
-    if kg_kind == "full":
-        provider_contract = provider_contract_builder.build_provider_contract(
-            question_prompt,
-            normalized_graph,
-            schema.projection,
-            kg_evidence,
+    compiler_kg_evidence = (
+        _refine_full_kg_evidence_for_graph(
+            question_prompt, normalized_graph, kg_evidence
         )
-        prompt = prompt_templates.resource_graph_ir_schema_contract_generation_prompt(
-            question_prompt,
-            raw_graph_ir,
-            schema.context,
-            provider_contract_builder.render_provider_contract(provider_contract),
-        )
-        inputs = [
-            "Prompt",
-            "Planner-generated Graph IR text",
-            "IR-guided exact provider schema",
-            "task-specific canonical Provider Contract",
-        ]
-        hcl_kg_input = "typed_provider_contract"
-    else:
-        provider_contract = {}
-        prompt = prompt_templates.resource_graph_ir_schema_kg_generation_prompt(
-            question_prompt,
-            raw_graph_ir,
-            schema.context,
-            json.dumps(kg_evidence, ensure_ascii=False, indent=2, sort_keys=True),
-        )
-        inputs = [
-            "Prompt",
-            "Planner-generated Graph IR text",
-            "IR-guided exact provider schema",
-            "raw prompt-retrieved KG evidence",
-        ]
-        hcl_kg_input = "raw_kg_evidence"
+        if kg_kind == "full"
+        else kg_evidence
+    )
+    prompt = prompt_templates.resource_graph_ir_schema_kg_generation_prompt(
+        question_prompt,
+        raw_graph_ir,
+        schema.context,
+        json.dumps(compiler_kg_evidence, ensure_ascii=False, indent=2, sort_keys=True),
+    )
+    inputs = [
+        "Prompt",
+        "Planner-generated Graph IR text",
+        "IR-guided exact provider schema",
+        "raw/refined KG evidence",
+    ]
     return prompt, {
         "mode": mode,
         "generation_inputs": inputs,
@@ -450,35 +515,27 @@ def build_generation_prompt(mode, question_prompt):
             "stages": ["ir", "hcl"],
             "candidate_types": [
                 item.get("type", "")
-                for item in kg_evidence.get("candidate_resources", [])
+                for item in compiler_kg_evidence.get("candidate_resources", [])
             ],
             "scores": [
                 item.get("score", 0)
-                for item in kg_evidence.get("candidate_resources", [])
+                for item in compiler_kg_evidence.get("candidate_resources", [])
             ],
             "matched_rules": [
                 item.get("matched_by", item.get("matched_rules", []))
-                for item in kg_evidence.get("candidate_resources", [])
+                for item in compiler_kg_evidence.get("candidate_resources", [])
             ],
-            "evidence_sha256": _canonical_sha256(kg_evidence),
+            "initial_evidence_sha256": _canonical_sha256(kg_evidence),
+            "planner_evidence_sha256": _canonical_sha256(planner_kg_evidence),
+            "compiler_evidence_sha256": _canonical_sha256(compiler_kg_evidence),
+            "provider_contract_enabled": False,
         },
-        "compiler_contract": {
-            "contract_sha256": (
-                _canonical_sha256(provider_contract) if provider_contract else ""
-            ),
-            "resource_types": [
-                item.get("type", "")
-                for item in provider_contract.get("resource_contracts", [])
-            ],
-            "dependencies": provider_contract.get("dependency_contracts", []),
-        },
-        "hcl_kg_input": hcl_kg_input,
+        "hcl_kg_input": "raw_or_graph_refined_kg_evidence",
         "generation_cost": {
             "retrieval_ms": retrieval_ms,
             "ir": _generation_note(ir_output),
         },
         "_normalized_ir": normalized_graph,
-        "_provider_contract": provider_contract,
         "_schema_context": schema.context,
     }
 
@@ -490,7 +547,6 @@ def evaluate_one(row, mode, static_plan, repair_budget=0):
     try:
         generation_prompt, notes = build_generation_prompt(mode, question_prompt)
         normalized_ir = notes.pop("_normalized_ir", graph_ir.empty_graph_ir())
-        notes.pop("_provider_contract", None)
         schema_context = notes.pop("_schema_context", "")
         notes["repair"] = local_repair.policy_manifest()
         notes["repair"]["configured_max_steps"] = repair_budget

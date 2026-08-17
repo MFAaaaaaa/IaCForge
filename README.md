@@ -16,7 +16,7 @@ Prompt + selected KG
 
 The selected knowledge graph is one of:
 
-- **Full KG**: all AWS provider resource/data-source nodes from the bundled provider schema and official documentation, with official-example and schema-derived relation edges. The Planner receives retrieved Full KG evidence; the Compiler receives a typed Provider Contract derived from the same evidence.
+- **Full KG**: all AWS provider resource/data-source nodes from the bundled provider schema and official documentation, with official-example and schema-derived relation edges. The Planner receives a compact resource/dependency view; after Graph IR generation, the Compiler receives the raw or GraphIR-refined Full KG evidence.
 - **Paper KG**: bundled graph assets and Chroma indexes with document, argument/block, example, and reference traversal. It contains benchmark-scoped relation edges and is reported separately from Full KG. Both Planner and Compiler receive retrieved Paper KG evidence.
 
 An optional one-shot local repair runs only when the initial candidate fails `terraform validate` or `terraform plan`. It is enabled by `VERIGRAPH_MAX_REPAIR_STEPS=1` or by the repair modes. The repair call receives the Prompt, Graph IR, provider schema context, current HCL, and the Terraform diagnostic. It does not receive KG evidence, Provider Contract data, or OPA feedback.
@@ -25,7 +25,7 @@ An optional one-shot local repair runs only when the initial candidate fails `te
 
 The Planner has two logical inputs: `Prompt` and the selected `KG evidence`.
 
-The Compiler has four logical inputs: `Prompt`, `Graph IR`, `Schema`, and the selected KG representation. The fourth input is a typed Provider Contract for Full KG and raw retrieved evidence for Paper KG.
+The Compiler has four logical inputs: `Prompt`, `Graph IR`, `Schema`, and raw or GraphIR-refined `KG evidence`. The production pipeline does not build or inject a typed Provider Contract and does not generate an intermediate HCL draft.
 
 ## Run
 

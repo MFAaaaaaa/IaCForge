@@ -50,45 +50,11 @@ Use stable Terraform-safe names with underscores only.
 JSON shape:
 {GRAPH_IR_JSON_SHAPE}
 
-Selected KG evidence pack:
+Planner-stage KG evidence view:
 {kg_evidence}
 
 Requirement:
 {question_prompt}
-"""
-
-
-def resource_graph_ir_schema_contract_generation_prompt(
-    question_prompt,
-    graph_ir,
-    schema_contract,
-    provider_contract,
-):
-    return f"""
-Visible requirement:
-{question_prompt}
-
-Planner-generated Graph IR text:
-{graph_ir}
-
-Provider schema context:
-{schema_contract}
-
-Typed Provider Contract:
-{provider_contract}
-
-The Provider Contract is the implementation contract, not an optional note:
-1. Generate every resource whose `generation_policy` is `must_generate_resource`.
-2. Generate optional contract resources only when required by the visible Prompt or dependency closure.
-3. Satisfy `required_attributes` and never assign `forbidden_computed_attributes`.
-4. Preserve visible values in `prompt_semantic_slots` and apply matching `value_bindings`.
-5. Use `dependency_contracts` when both endpoint types are generated, replacing placeholder labels with actual labels.
-6. Preserve the exact endpoint resource types in every dependency contract.
-7. Emit required `nested_block_contracts` with block syntax; emit optional blocks only when the Prompt or a dependency requires them.
-8. Treat `usage_constraints` and `negative_constraints` as provider-syntax guardrails.
-9. Do not introduce input variables without realistic defaults.
-
-Return one complete Terraform program in exactly one ```hcl code block.
 """
 
 
@@ -107,7 +73,7 @@ Terraform resource dependency graph inferred only from the prompt:
 Terraform AWS provider schema summary retrieved only for resource types inferred from the graph IR:
 {schema_context}
 
-Selected Terraform/cloud KG evidence retrieved only from the visible prompt:
+HCL-stage raw or GraphIR-refined Terraform/cloud KG evidence:
 {kg_evidence}
 
 Generate one complete Terraform HCL program. Use only valid Terraform AWS provider resources and attributes. Instantiate the graph resources and preserve dependency edges through Terraform references.

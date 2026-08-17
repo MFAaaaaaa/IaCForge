@@ -4,7 +4,9 @@ IaCForge has exactly two KG retrievers.
 
 ## Full KG
 
-`provider_contract_retriever.py` loads `data/full_kg/provider_kg`. It matches the visible Prompt against deterministic resource aliases and schema/document phrases, adds matched cloud-concept bundles, ranks the matches deterministically, and performs bounded dependency closure through official/schema relation edges. The returned evidence supplies Graph IR candidates and dependency hints, then feeds the typed Provider Contract used by the Compiler.
+`provider_contract_retriever.py` loads `data/full_kg/provider_kg`. It matches the visible Prompt against deterministic resource aliases and schema/document phrases, adds matched cloud-concept bundles, ranks the matches deterministically, and performs bounded dependency closure through official/schema relation edges. The initial evidence is projected to a compact Planner view. After Graph IR generation, the raw or GraphIR-refined evidence is supplied directly to the Compiler.
+
+The production path does not compile this evidence into a second typed Provider Contract and does not generate an intermediate HCL draft. Historical compatibility modules may remain in the package, but the evaluation entry point does not import or call them.
 
 ## Paper KG
 

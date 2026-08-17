@@ -4,7 +4,7 @@
 
 ```text
 Prompt
-  + Full KG or Paper KG evidence
+  + Planner-stage KG evidence view
         |
         v
 Planner LLM
@@ -13,6 +13,7 @@ Planner LLM
 resource/dependency Graph IR
         |
         +--> exact provider-schema retrieval
+        +--> HCL-stage raw/GraphIR-refined KG evidence
         |
         v
 Compiler LLM
@@ -29,7 +30,7 @@ KG evidence is always injected at both generation stages. There is no public sta
 
 ## Planner
 
-The Planner receives the visible Prompt and evidence retrieved from the selected KG. It emits JSON containing resource instances, dependency edges, and short implementation notes. `evaluation/graph_ir.py` parses and normalizes this JSON before schema retrieval.
+The Planner receives the visible Prompt and a compact KG view containing resource candidates, required-resource hints, and dependency hints. It emits JSON containing resource instances, dependency edges, and short implementation notes. `evaluation/graph_ir.py` parses and normalizes this JSON before schema retrieval.
 
 ## Schema grounding
 
@@ -42,9 +43,9 @@ The Compiler receives four logical inputs:
 1. Prompt
 2. Graph IR
 3. provider Schema context
-4. selected KG representation
+4. raw or GraphIR-refined KG evidence
 
-For Full KG, `evaluation/provider_contract.py` converts retrieved graph evidence and schema facts into the typed resource/dependency Provider Contract used by the retained runs. For Paper KG, the Compiler receives the raw retrieved Paper KG evidence.
+For Full KG, the initial evidence is projected to a compact Planner view. After Graph IR generation, an explicit refinement boundary produces the HCL-stage evidence; the bundled deterministic retriever currently returns the full initial pack, while GraphIR-conditioned retrievers may replace it with refined evidence. The Compiler consumes that evidence directly. Typed Provider Contract construction and deterministic intermediate-HCL generation are disabled in the production path.
 
 The generated program is normalized only by adding Terraform/AWS provider constraints and offline provider settings when missing. No resource blocks or task-specific assignments are synthesized by normalization.
 
