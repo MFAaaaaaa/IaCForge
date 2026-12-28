@@ -1,1 +1,27 @@
-# The client and evaluator use only the Python 3.11+ standard library.
+# Local inference server (Linux x86_64, NVIDIA GPU, Python 3.10).
+# Skip this file when connecting to an existing vLLM service.
+vllm==0.23.0
+torch==2.11.0
+torchvision==0.26.0
+torchaudio==2.11.0
+triton==3.6.0
+numpy==2.2.6
+
+# Model loading and tokenization
+transformers==5.12.0
+huggingface-hub==1.19.0
+safetensors==0.8.0
+tokenizers==0.22.2
+sentencepiece==0.2.1
+tiktoken==0.14.0
+mistral-common==1.11.3
+
+# Quantized weights and attention kernels
+compressed-tensors==0.17.0
+flashinfer-python==0.6.12
+flashinfer-cubin==0.6.12
+
+# Structured decoding
+xgrammar==0.2.2
+llguidance==1.7.6
+lm-format-enforcer==0.11.3

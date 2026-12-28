@@ -37,13 +37,33 @@ Example plan for an S3 inventory report:
 
 ## Setup
 
-Run the commands from the repository root on Linux x86-64. Use Python 3.11+
-with SQLite FTS5, Go 1.23+, Terraform 1.9.8, OPA 0.61.0 and bubblewrap with
-user namespaces enabled. The sandbox uses `/usr/bin/python3`, `/usr/local/bin/terraform`
-and `/usr/local/bin/opa`.
+Run the commands from the repository root on Linux x86-64.
 
-The Python client and evaluator use only the standard library. Build the HCL
-parser and prepare the prompts below. Run vLLM in a separate environment.
+### Inference server
+
+**Already running vLLM on localhost?** Skip this step. For a new GPU server,
+install [requirements.txt](requirements.txt) in a separate environment. The
+reference server used Python 3.10.20 and an NVIDIA H100. The file pins the
+inference engine, model loaders, tokenizers, kernels and structured decoding
+libraries. Pip resolves the remaining dependencies.
+
+```bash
+python3.10 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip check
+```
+
+Start the server with the [model launch command](experiments/README.md#models).
+Use a second terminal for the client and evaluator.
+
+### Client and offline evaluation
+
+The Python client and evaluator use only the standard library. Use Python
+3.11+ with SQLite FTS5, Go 1.23+ with [HCL v2](tools/go.mod), Terraform 1.9.8,
+OPA 0.61.0 and bubblewrap with user namespaces enabled. The sandbox uses
+`/usr/bin/python3`, `/usr/local/bin/terraform` and `/usr/local/bin/opa`.
 
 ```bash
 go -C tools build -trimpath -mod=readonly -o hcl .
