@@ -1,7 +1,0 @@
-[
-    {
-        "argument_path": "lb_name",
-        "references_output": "aws_lightsail_lb.id",
-        "target_resource_type": "aws_lightsail_lb"
-    }
-]

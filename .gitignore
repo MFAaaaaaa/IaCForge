@@ -1,24 +1,24 @@
-evaluation/logs/*.log
-evaluation/tmp/
-evaluation/results/
-
-# Local Terraform provider binaries and mirrors are reproducible runtime assets.
-# GitHub rejects the archived binaries because individual files exceed 100 MB.
-data/provider_mirror/
-
-.runtime/
-.venv/
 __pycache__/
-*.pyc
-.pytest_cache/
-
-# Local Terraform state and credentials must never be committed.
-.terraform/
-*.tfstate
-*.tfstate.*
-crash.log
-crash.*.log
+*.py[cod]
+.venv/
 .env
 .env.*
+.terraform/
+*.tfstate*
 *.tfvars
 *.tfvars.json
+*.pem
+*.key
+*.log
+data/mirror/
+data/*.tar.gz
+data/prompts.json
+data/schema.json
+data/*.sqlite*
+data/*.tmp
+tools/hcl
+/runs/
+/analysis/
+/frozen/
+/archive/
+.cache/

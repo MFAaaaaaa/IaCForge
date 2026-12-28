@@ -1,7 +1,0 @@
-[
-    {
-        "argument_path": "appversion_lifecycle.service_role",
-        "references_output": "aws_iam_role.arn",
-        "target_resource_type": "aws_iam_role"
-    }
-]

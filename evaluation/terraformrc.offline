@@ -1,6 +1,0 @@
-provider_installation {
-  filesystem_mirror {
-    path    = "/home/fameng/zzzhong/IaCForge/data/provider_mirror"
-    include = ["registry.terraform.io/hashicorp/aws"]
-  }
-}
