@@ -3,6 +3,7 @@ import argparse
 import fcntl
 from functools import cache
 import hashlib
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -33,18 +34,33 @@ def tasks():
     return prompts
 
 
-def request(client, config, stage, messages):
+def local_api(port, path, payload=None):
+    headers = {"Content-Type": "application/json"}
+    if key := os.getenv("VLLM_API_KEY"):
+        headers["Authorization"] = "Bearer " + key
+    body = compact(payload).encode("utf-8") if payload is not None else None
+    conn = HTTPConnection("127.0.0.1", port, timeout=600)
+    try:
+        conn.request("POST" if body is not None else "GET", path, body, headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"vLLM {path}: HTTP {response.status}")
+        return json.load(response)
+    finally:
+        conn.close()
+
+
+def request(port, config, stage, messages):
     options = {k: config[k] for k in ("model", "temperature", "top_p", "seed", "max_tokens")}
     if stage == "planner":
         options["response_format"] = {"type": config["planner_format"]}
     # vLLM's native Mistral tokenizer rejects even empty chat_template_kwargs.
     if config["model"] != "mistral-7b-instruct":
-        options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
-    response = client.chat.completions.create(messages=messages, **options)
-    choice = response.choices[0]
-    return {"text": choice.message.content or "", "finish": choice.finish_reason,
-            "usage": response.usage.model_dump() if response.usage else None,
-            "model": response.model}
+        options["chat_template_kwargs"] = {"enable_thinking": False}
+    response = local_api(port, "/v1/chat/completions", dict(messages=messages, **options))
+    choice = response["choices"][0]
+    return {"text": choice["message"]["content"] or "", "finish": choice["finish_reason"],
+            "usage": response.get("usage"), "model": response["model"]}
 
 
 FENCE = re.compile(r"(?ims)^[ \t]*\x60{3}(hcl|terraform)?[ \t]*\r?\n(.*?)(?:\r?\n)[ \t]*\x60{3}[ \t]*\r?$")
@@ -253,15 +269,13 @@ def main():
     if manifest.exists() and json.loads(manifest.read_text()) != config:
         raise ValueError("Run inputs changed. Choose a different run_id.")
     write_json(manifest, config)
-    from openai import OpenAI
 
     @cache
     def endpoint():
-        client = OpenAI(base_url=f"http://127.0.0.1:{args.port}/v1", timeout=600, max_retries=0,
-                        api_key=os.getenv("VLLM_API_KEY", "local"))
-        if not any(m.id == args.model for m in client.models.list().data):
+        models = local_api(args.port, "/v1/models")
+        if not any(m["id"] == args.model for m in models["data"]):
             raise ValueError("Requested model is not served")
-        return client
+        return args.port
 
     for i in rows:
         item = generate(i, dataset[i-1], db, lambda stage, msgs: request(endpoint(), config, stage, msgs),

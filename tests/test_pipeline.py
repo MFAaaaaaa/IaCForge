@@ -9,7 +9,7 @@ from knowledge import compact, parse_hcl
 import prompts
 import retrieval
 from run import generate, request, tasks, RUNS
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 BUCKET = "aws_s3_bucket"
 INVENTORY = "aws_s3_bucket_inventory"
@@ -114,27 +114,27 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(saved[0][0], saved[1][0])
             self.assertIn(compact(TYPES), saved[1][1]["content"])
 
-    def test_planner_only_uses_json(self):
-        client = MagicMock()
+    @patch("run.local_api")
+    def test_planner_only_uses_json(self, api):
         config = dict(model="fixture", temperature=0.2, top_p=0.95, seed=42, max_tokens=4096,
                       planner_format="json_object")
         for stage in ("planner", "compiler"):
-            request(client, config, stage, [])
-        planner, compiler = client.chat.completions.create.call_args_list
-        self.assertEqual(planner.kwargs["response_format"], {"type":"json_object"})
-        self.assertNotIn("response_format", compiler.kwargs)
+            request(8000, config, stage, [])
+        planner, compiler = api.call_args_list
+        self.assertEqual(planner.args[2]["response_format"], {"type": "json_object"})
+        self.assertNotIn("response_format", compiler.args[2])
 
-    def test_mistral_omits_only_template_kwargs(self):
-        client = MagicMock()
+    @patch("run.local_api")
+    def test_mistral_omits_only_template_kwargs(self, api):
         config = dict(temperature=0.2, top_p=0.95, seed=42, max_tokens=4096,
                       planner_format="json_object")
         for stage in ("planner", "compiler"):
             for model in ("qwen3-8b", "mistral-7b-instruct"):
-                request(client, dict(config, model=model), stage, [])
-            qwen, mistral = client.chat.completions.create.call_args_list[-2:]
-            expected = dict(qwen.kwargs, model="mistral-7b-instruct")
-            self.assertEqual(expected.pop("extra_body"), {"chat_template_kwargs": {"enable_thinking": False}})
-            self.assertEqual(mistral.kwargs, expected)
+                request(8000, dict(config, model=model), stage, [])
+            qwen, mistral = api.call_args_list[-2:]
+            expected = dict(qwen.args[2], model="mistral-7b-instruct")
+            self.assertEqual(expected.pop("chat_template_kwargs"), {"enable_thinking": False})
+            self.assertEqual(mistral.args[2], expected)
 
     def test_compiler_only(self):
         schema = retrieval.lookup(self.db, TYPES)

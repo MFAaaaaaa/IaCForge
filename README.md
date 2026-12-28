@@ -42,11 +42,10 @@ with SQLite FTS5, Go 1.23+, Terraform 1.9.8, OPA 0.61.0 and bubblewrap with
 user namespaces enabled. The sandbox uses `/usr/bin/python3`, `/usr/local/bin/terraform`
 and `/usr/local/bin/opa`.
 
-Install the client and build the HCL parser. Serve the model in a separate
-environment; the generation client does not start or stop a model server.
+The Python client and evaluator use only the standard library. Build the HCL
+parser and prepare the prompts below. Run vLLM in a separate environment.
 
 ```bash
-python -m pip install -r requirements.txt
 go -C tools build -trimpath -mod=readonly -o hcl .
 python benchmark/prepare.py
 ```

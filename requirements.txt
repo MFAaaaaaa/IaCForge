@@ -1,1 +1,1 @@
-openai==2.36.0
+# The client and evaluator use only the Python 3.11+ standard library.
